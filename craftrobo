@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""SVG を GP-GL に変換して Graphtec Craft ROBO に送る。
+
+  craftrobo cut.svg              変換して送る
+  craftrobo -o out.gpgl cut.svg  変換だけ
+  craftrobo --pen cut.svg        ペン描画(刃圧を送らない)
+  craftrobo --selftest           自己確認
+
+送信は macOS 標準の CUPS USB バックエンドに任せるので、入れるものは何も無い。
+
+実測で決めた値(CC200-20, 2026-12-27):
+  1単位 = 0.05mm (20単位/mm)
+  GP-GL の X = 紙送り方向(SVG の y)、Y = キャリッジ方向(SVG の x)
+"""
+import math, os, re, subprocess, sys, tempfile, time, xml.etree.ElementTree as ET
+
+UNIT = 20.0                      # 単位/mm
+NS = "{http://www.w3.org/2000/svg}"
+FLAT = 0.2                       # 曲線を折る間隔(mm)
+
+
+# ---- 変換行列 (a,b,c,d,e,f) ----
+def mul(m, n):
+    a, b, c, d, e, f = m
+    A, B, C, D, E, F = n
+    return (a*A + c*B, b*A + d*B, a*C + c*D, b*C + d*D, a*E + c*F + e, b*E + d*F + f)
+
+
+def apply(m, x, y):
+    a, b, c, d, e, f = m
+    return (a*x + c*y + e, b*x + d*y + f)
+
+
+def parse_transform(s):
+    m = (1, 0, 0, 1, 0, 0)
+    for name, args in re.findall(r"(\w+)\s*\(([^)]*)\)", s or ""):
+        v = [float(t) for t in re.findall(r"-?[\d.eE+-]+", args)]
+        if name == "translate":
+            m = mul(m, (1, 0, 0, 1, v[0], v[1] if len(v) > 1 else 0))
+        elif name == "scale":
+            m = mul(m, (v[0], 0, 0, v[1] if len(v) > 1 else v[0], 0, 0))
+        elif name == "rotate":
+            r = math.radians(v[0]); co, si = math.cos(r), math.sin(r)
+            if len(v) > 2:
+                m = mul(m, (1, 0, 0, 1, v[1], v[2]))
+            m = mul(m, (co, si, -si, co, 0, 0))
+            if len(v) > 2:
+                m = mul(m, (1, 0, 0, 1, -v[1], -v[2]))
+        elif name == "matrix":
+            m = mul(m, tuple(v[:6]))
+        else:
+            sys.stderr.write(f"警告: transform の {name}() は未対応です\n")
+    return m
+
+
+# ---- SVG のパス ----
+def flatten_cubic(p0, p1, p2, p3):
+    n = max(2, int(sum(math.dist(a, b) for a, b in ((p0, p1), (p1, p2), (p2, p3))) / FLAT))
+    out = []
+    for i in range(1, n + 1):
+        t = i / n; s = 1 - t
+        out.append((s*s*s*p0[0] + 3*s*s*t*p1[0] + 3*s*t*t*p2[0] + t*t*t*p3[0],
+                    s*s*s*p0[1] + 3*s*s*t*p1[1] + 3*s*t*t*p2[1] + t*t*t*p3[1]))
+    return out
+
+
+def arc_points(p0, rx, ry, rot, large, sweep, p1):
+    """SVG の円弧を点列にする(SVG 仕様 F.6.5 の中心点変換)"""
+    if rx == 0 or ry == 0 or p0 == p1: return [p1]
+    rx, ry = abs(rx), abs(ry)
+    phi = math.radians(rot); co, si = math.cos(phi), math.sin(phi)
+    dx, dy = (p0[0] - p1[0]) / 2, (p0[1] - p1[1]) / 2
+    x1, y1 = co*dx + si*dy, -si*dx + co*dy
+    lam = x1*x1/(rx*rx) + y1*y1/(ry*ry)
+    if lam > 1: rx *= math.sqrt(lam); ry *= math.sqrt(lam)
+    den = rx*rx*y1*y1 + ry*ry*x1*x1
+    num = max(0.0, rx*rx*ry*ry - den)
+    k = math.sqrt(num / den) * (-1 if large == sweep else 1)
+    cx1, cy1 = k * rx * y1 / ry, -k * ry * x1 / rx
+    cx = co*cx1 - si*cy1 + (p0[0] + p1[0]) / 2
+    cy = si*cx1 + co*cy1 + (p0[1] + p1[1]) / 2
+    ang = lambda ux, uy: math.atan2(uy, ux)
+    t0 = ang((x1 - cx1) / rx, (y1 - cy1) / ry)
+    t1 = ang((-x1 - cx1) / rx, (-y1 - cy1) / ry)
+    dt = t1 - t0
+    if not sweep and dt > 0: dt -= 2 * math.pi
+    elif sweep and dt < 0: dt += 2 * math.pi
+    n = max(2, int(abs(dt) * max(rx, ry) / FLAT))
+    out = []
+    for i in range(1, n + 1):
+        t = t0 + dt * i / n
+        out.append((cx + rx*co*math.cos(t) - ry*si*math.sin(t),
+                    cy + rx*si*math.cos(t) + ry*co*math.sin(t)))
+    return out
+
+
+def parse_path(d, m):
+    """d 属性を、変換適用済みの点列(サブパスの list)にする"""
+    tok = re.findall(r"[MmZzLlHhVvCcSsQqTtAa]|-?[\d.]+(?:[eE][-+]?\d+)?", d)
+    subs, cur, pos, start, i = [], [], (0.0, 0.0), (0.0, 0.0), 0
+    cmd, prev_c, prev_q = None, None, None
+    def num():
+        nonlocal i
+        i += 1
+        return float(tok[i - 1])
+    def flag():
+        """円弧のフラグは "0 0 1" とも "001" とも書けるので1文字だけ取る"""
+        nonlocal i
+        t = tok[i]
+        if len(t) > 1:
+            tok[i] = t[1:]
+            return int(t[0])
+        i += 1
+        return int(t)
+    def put(p):
+        cur.append(apply(m, *p))
+    while i < len(tok):
+        if re.match(r"[A-Za-z]", tok[i]):
+            cmd = tok[i]; i += 1
+        rel = cmd.islower()
+        c = cmd.upper()
+        if c == "M":
+            if cur: subs.append(cur); cur = []
+            x, y = num(), num()
+            pos = (pos[0] + x, pos[1] + y) if rel else (x, y)
+            start = pos; put(pos)
+            cmd = "l" if rel else "L"          # 続く座標は線分になる
+        elif c in "LHV":
+            if c == "L": x, y = num(), num()
+            elif c == "H": x, y = num(), 0 if rel else pos[1]
+            else: x, y = (0 if rel else pos[0]), num()
+            pos = (pos[0] + x, pos[1] + y) if rel else (x, y)
+            put(pos)
+        elif c in "CS":
+            if c == "C":
+                p1 = (num(), num())
+            else:
+                p1 = (2*pos[0] - prev_c[0], 2*pos[1] - prev_c[1]) if prev_c else pos
+                if rel: p1 = (p1[0] - pos[0], p1[1] - pos[1])
+            p2, p3 = (num(), num()), (num(), num())
+            if rel:
+                p1 = (pos[0] + p1[0], pos[1] + p1[1]); p2 = (pos[0] + p2[0], pos[1] + p2[1])
+                p3 = (pos[0] + p3[0], pos[1] + p3[1])
+            for p in flatten_cubic(pos, p1, p2, p3): put(p)
+            prev_c, pos = p2, p3
+            prev_q = None
+            continue
+        elif c in "QT":
+            if c == "Q":
+                q = (num(), num())
+                if rel: q = (pos[0] + q[0], pos[1] + q[1])
+            else:
+                q = (2*pos[0] - prev_q[0], 2*pos[1] - prev_q[1]) if prev_q else pos
+            p3 = (num(), num())
+            if rel: p3 = (pos[0] + p3[0], pos[1] + p3[1])
+            p1 = (pos[0] + 2/3*(q[0] - pos[0]), pos[1] + 2/3*(q[1] - pos[1]))
+            p2 = (p3[0] + 2/3*(q[0] - p3[0]), p3[1] + 2/3*(q[1] - p3[1]))
+            for p in flatten_cubic(pos, p1, p2, p3): put(p)
+            prev_q, pos = q, p3
+            prev_c = None
+            continue
+        elif c == "A":
+            rx, ry, rot = num(), num(), num()
+            large, sweep = flag(), flag()
+            p1 = (num(), num())
+            if rel: p1 = (pos[0] + p1[0], pos[1] + p1[1])
+            for p in arc_points(pos, rx, ry, rot, int(large), int(sweep), p1): put(p)
+            pos = p1
+            prev_c = prev_q = None
+            continue
+        elif c == "Z":
+            if cur: put(start); subs.append(cur); cur = []
+            pos = start
+        prev_c = prev_c if c in "CS" else None
+        prev_q = prev_q if c in "QT" else None
+    if cur: subs.append(cur)
+    return subs
+
+
+def shape_to_path(el):
+    """rect/line/polyline/polygon/circle/ellipse を d 属性に直す"""
+    g = lambda k, dv=0.0: float(el.get(k, dv))
+    t = el.tag.replace(NS, "")
+    if t == "rect":
+        x, y, w, h = g("x"), g("y"), g("width"), g("height")
+        return f"M{x},{y}L{x+w},{y}L{x+w},{y+h}L{x},{y+h}Z"
+    if t == "line":
+        return f"M{g('x1')},{g('y1')}L{g('x2')},{g('y2')}"
+    if t in ("polyline", "polygon"):
+        pts = re.findall(r"-?[\d.]+", el.get("points", ""))
+        if len(pts) < 4: return None
+        d = "M" + ",".join(pts[:2]) + "".join(f"L{pts[i]},{pts[i+1]}" for i in range(2, len(pts) - 1, 2))
+        return d + ("Z" if t == "polygon" else "")
+    if t in ("circle", "ellipse"):
+        cx, cy = g("cx"), g("cy")
+        rx = g("r") or g("rx"); ry = g("r") or g("ry")
+        k = 0.5523                       # 円を4本の3次ベジエで近似する定数
+        return (f"M{cx+rx},{cy}"
+                f"C{cx+rx},{cy+ry*k} {cx+rx*k},{cy+ry} {cx},{cy+ry}"
+                f"C{cx-rx*k},{cy+ry} {cx-rx},{cy+ry*k} {cx-rx},{cy}"
+                f"C{cx-rx},{cy-ry*k} {cx-rx*k},{cy-ry} {cx},{cy-ry}"
+                f"C{cx+rx*k},{cy-ry} {cx+rx},{cy-ry*k} {cx+rx},{cy}Z")
+    return None
+
+
+def length_mm(s, default_px):
+    if not s: return default_px * 25.4 / 96.0
+    m = re.match(r"\s*(-?[\d.]+)\s*(\w*)", s)
+    v, u = float(m.group(1)), m.group(2).lower()
+    return v * {"mm": 1, "cm": 10, "in": 25.4, "pt": 25.4/72, "pc": 25.4/6,
+                "": 25.4/96, "px": 25.4/96}.get(u, 25.4/96)
+
+
+def svg_to_paths(src):
+    """SVG を mm 単位の点列にする"""
+    root = ET.parse(src).getroot()
+    vb = [float(v) for v in re.findall(r"-?[\d.]+", root.get("viewBox", ""))] or None
+    if vb:
+        wmm = length_mm(root.get("width"), vb[2]); hmm = length_mm(root.get("height"), vb[3])
+        base = mul((wmm / vb[2], 0, 0, hmm / vb[3], 0, 0), (1, 0, 0, 1, -vb[0], -vb[1]))
+    else:
+        base = (25.4/96, 0, 0, 25.4/96, 0, 0)      # 単位なし = px
+    out = []
+    def walk(el, m):
+        m = mul(m, parse_transform(el.get("transform")))
+        d = el.get("d") if el.tag == NS + "path" else shape_to_path(el)
+        if d: out.extend(parse_path(d, m))
+        for kid in el: walk(kid, m)
+    walk(root, base)
+    return out
+
+
+def to_gpgl(paths, pen=False, force=None, speed=None):
+    """点列を GP-GL に。X=紙送り(SVG の y)、Y=キャリッジ(SVG の x)"""
+    cmds = []
+    if speed: cmds.append(f"!{speed}")
+    if force and not pen: cmds.append(f"FX{force}")
+    for pts in paths:
+        if len(pts) < 2: continue
+        u = lambda p: f"{round(p[1]*UNIT)},{round(p[0]*UNIT)}"
+        cmds.append("M" + u(pts[0]))
+        cmds += ["D" + u(p) for p in pts[1:]]
+    cmds.append("M0,0")
+    return b"\x1b\x04" + b"\x03".join(c.encode() for c in cmds) + b"\x03"
+
+
+CACHE = os.path.expanduser("~/.cache/craftrobo-uri")
+
+
+def device_uri():
+    """lpinfo は送信直後などに機械を列挙しないことがあるので、前回の URI を覚えておく"""
+    if os.environ.get("CRAFTROBO_URI"): return os.environ["CRAFTROBO_URI"]
+    for attempt in range(3):            # 列挙は取りこぼすことがあるので数回試す
+        try:
+            for line in subprocess.run(["/usr/sbin/lpinfo", "-v"], capture_output=True, text=True,
+                                       timeout=10).stdout.splitlines():
+                if "usb://" in line and ("Graphtec" in line or "ROBO" in line):
+                    uri = line.split()[-1]
+                    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+                    open(CACHE, "w").write(uri)
+                    return uri
+        except Exception:
+            pass
+        if attempt < 2: time.sleep(1.5)
+    if os.path.exists(CACHE):
+        uri = open(CACHE).read().strip()
+        sys.stderr.write(f"lpinfo が見つけられないので、前回の {uri} を使います\n")
+        return uri
+    sys.exit("プリンタが見つかりません。電源と USB を確認してください(CRAFTROBO_URI で指定もできます)")
+
+
+def send(data):
+    with tempfile.NamedTemporaryFile(suffix=".gpgl", delete=False) as f:
+        f.write(data); path = f.name
+    try:
+        env = dict(os.environ, DEVICE_URI=device_uri())
+        r = subprocess.run(["/usr/libexec/cups/backend/usb", "1", os.environ.get("USER", "me"),
+                            "craftrobo", "1", "", path], env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit(f"送信できませんでした(終了コード {r.returncode})\n{r.stderr[-400:]}")
+    finally:
+        os.unlink(path)
+
+
+def selftest():
+    import io
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" '
+           'viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10"/></svg>')
+    paths = svg_to_paths(io.StringIO(svg))
+    assert len(paths) == 1 and len(paths[0]) == 5, paths
+    assert [(round(x, 3), round(y, 3)) for x, y in paths[0]] == \
+           [(5, 5), (15, 5), (15, 15), (5, 15), (5, 5)], paths[0]
+    g = to_gpgl(paths).decode("latin-1")
+    assert "M100,100" in g and "D100,300" in g and "D300,300" in g, g   # 10mm角 = 200単位
+    # 入れ子の transform も効くか
+    svg2 = ('<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20">'
+            '<g transform="translate(5,5)"><g transform="scale(2)">'
+            '<line x1="0" y1="0" x2="5" y2="0"/></g></g></svg>')
+    p2 = svg_to_paths(io.StringIO(svg2))[0]
+    assert [(round(x, 3), round(y, 3)) for x, y in p2] == [(5, 5), (15, 5)], p2
+    # 円弧: (10,20)->(30,20) の半円が (20,10) を通る
+    svg3 = ('<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40">'
+            '<path d="M10,20 A10,10 0 0 1 30,20"/></svg>')
+    p3 = svg_to_paths(io.StringIO(svg3))[0]
+    assert abs(p3[-1][0] - 30) < 0.01 and abs(p3[-1][1] - 20) < 0.01, p3[-1]
+    assert min(math.dist(p, (20, 10)) for p in p3) < 0.2, "半円の頂点が合いません"
+    assert all(abs(math.dist(p, (20, 20)) - 10) < 0.1 for p in p3), "半径が一定ではありません"
+    # フラグが連結された書き方 (A10,10 0 0130,20) も読めるか
+    svg4 = svg3.replace("A10,10 0 0 1 30,20", "A10,10 0 0130,20")
+    assert len(svg_to_paths(io.StringIO(svg4))[0]) == len(p3)
+    print("自己確認: OK")
+
+
+def main():
+    a = sys.argv[1:]
+    if "--selftest" in a: return selftest()
+    out = pen = None; force = speed = None; src = None
+    i = 0
+    while i < len(a):
+        if a[i] == "-o": out = a[i + 1]; i += 2
+        elif a[i] == "--pen": pen = True; i += 1
+        elif a[i] == "--force": force = int(a[i + 1]); i += 2
+        elif a[i] == "--speed": speed = int(a[i + 1]); i += 2
+        else: src = a[i]; i += 1
+    if not src: sys.exit(__doc__)
+    data = to_gpgl(svg_to_paths(src), pen=pen, force=force, speed=speed)
+    if out:
+        open(out, "wb").write(data); print(f"{out}: {len(data)} バイト")
+    else:
+        send(data); print(f"送信: {len(data)} バイト")
+
+
+if __name__ == "__main__":
+    main()
