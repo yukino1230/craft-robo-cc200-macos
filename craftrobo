@@ -5,7 +5,7 @@
   craftrobo cut.png              2値ラスタ(黒い領域の輪郭)を切る
   craftrobo -o out.gpgl cut.svg  変換だけ
   craftrobo --pen cut.svg        ペン描画(刃圧とオフセット補正を送らない)
-  craftrobo --force 20 cut.svg   刃圧を指定(既定 20)
+  craftrobo --force 22 cut.svg   刃圧を指定(既定 22)
   craftrobo --speed 6 cut.svg    速度を指定(既定 6、範囲 1〜10)
   craftrobo --offset 18 cut.svg  刃先オフセット補正(既定 18 = 0.45mm)
   craftrobo --dpi 600 cut.png    画像の解像度(既定は PNG の pHYs から)
@@ -19,7 +19,8 @@
   GP-GL の X = 紙送り方向(SVG の y)、Y = キャリッジ方向(SVG の x)
   閉じた形は始点に戻ったあと 1mm 余分に切る(切り始めの切り残しを消すため)
   FC(刃先オフセット)の 1単位 = 0.025mm。FC0 で角が 0.47mm 丸まり、FC18 でゼロになる
-  厚さ0.08mmのカッティングシート(刃先キャップ0.1mm)は FX16〜26 で切れる。既定は中央の 20
+  厚さ0.08mmのカッティングシート(刃先キャップ0.1mm)は FX16〜26 で切れる。既定は 22
+  (10mm角では20で足りるが、170mm幅のジョブでは20で切れ残り、22で消えた)
   速度(!)は遅いほど角に切れ残りが出る(刃が抵抗で向きを変えるため)。6以上で消える
 """
 import math, os, re, struct, subprocess, sys, tempfile, time, zlib
@@ -400,7 +401,7 @@ def overcut(pts):
     return pts + extra
 
 
-def to_gpgl(paths, pen=False, force=20, speed=6, offset=18):
+def to_gpgl(paths, pen=False, force=22, speed=6, offset=18):
     """点列を GP-GL に。X=紙送り(SVG の y)、Y=キャリッジ(SVG の x)"""
     # 機械は最後に受けた速度と刃圧を覚えているので、毎回送って状態を固定する
     cmds = []
@@ -465,7 +466,7 @@ def selftest():
            [(5, 5), (15, 5), (15, 15), (5, 15), (5, 5)], paths[0]
     g = to_gpgl(paths).decode("latin-1")
     assert "M100,100" in g and "D100,300" in g and "D300,300" in g, g   # 10mm角 = 200単位
-    assert g.startswith("\x1b\x04!6\x03FX20\x03FC18\x03"), g   # 速度・刃圧・オフセットは毎回送る
+    assert g.startswith("\x1b\x04!6\x03FX22\x03FC18\x03"), g   # 速度・刃圧・オフセットは毎回送る
     # 閉じた形は始点に戻ったあと、1辺目を OVERCUT だけなぞる
     assert g.rstrip("\x03").endswith("D100,100\x03D100,120\x03M0,0"), g
     assert to_gpgl(paths, pen=True).decode("latin-1").count("D") == 4   # ペンにはなぞらせない
@@ -530,7 +531,7 @@ def selftest():
 def main():
     a = sys.argv[1:]
     if "--selftest" in a: return selftest()
-    out = pen = None; force = 20; speed = 6; offset = 18; src = None
+    out = pen = None; force = 22; speed = 6; offset = 18; src = None
     dpi = None; thresh = 128
     i = 0
     while i < len(a):
