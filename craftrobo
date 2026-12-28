@@ -13,6 +13,7 @@
 実測で決めた値(CC200-20, 2026-12-27):
   1単位 = 0.05mm (20単位/mm)
   GP-GL の X = 紙送り方向(SVG の y)、Y = キャリッジ方向(SVG の x)
+  閉じた形は始点に戻ったあと 1mm 余分に切る(切り始めの切り残しを消すため)
   FC(刃先オフセット)の 1単位 = 0.025mm。FC0 で角が 0.47mm 丸まり、FC18 でゼロになる
   厚さ0.08mmのカッティングシート(刃先キャップ0.1mm)は FX16〜26 で切れる。既定は中央の 20
 """
@@ -21,6 +22,7 @@ import math, os, re, subprocess, sys, tempfile, time, xml.etree.ElementTree as E
 UNIT = 20.0                      # 単位/mm
 NS = "{http://www.w3.org/2000/svg}"
 FLAT = 0.2                       # 曲線を折る間隔(mm)
+OVERCUT = 1.0                    # 閉じた形を一周したあと、余分に切る長さ(mm)
 
 
 # ---- 変換行列 (a,b,c,d,e,f) ----
@@ -234,6 +236,17 @@ def svg_to_paths(src):
     return out
 
 
+def overcut(pts):
+    """切り始めは刃が前の向きのまま下りるので、その分が切り残る。
+    閉じた形は一周したあと1辺目を少しなぞって、切り残しを消す。"""
+    if len(pts) < 3 or math.dist(pts[0], pts[-1]) > 0.01: return pts
+    d = math.dist(pts[0], pts[1])
+    if d < 1e-6: return pts
+    t = min(OVERCUT, d) / d
+    return pts + [(pts[0][0] + (pts[1][0] - pts[0][0]) * t,
+                   pts[0][1] + (pts[1][1] - pts[0][1]) * t)]
+
+
 def to_gpgl(paths, pen=False, force=20, speed=None, offset=18):
     """点列を GP-GL に。X=紙送り(SVG の y)、Y=キャリッジ(SVG の x)"""
     cmds = []
@@ -243,6 +256,7 @@ def to_gpgl(paths, pen=False, force=20, speed=None, offset=18):
     cmds.append(f"FC{0 if pen else offset}")   # 刃先が軸より後ろにある分の補正。単位 0.025mm
     for pts in paths:
         if len(pts) < 2: continue
+        if not pen: pts = overcut(pts)
         u = lambda p: f"{round(p[1]*UNIT)},{round(p[0]*UNIT)}"
         cmds.append("M" + u(pts[0]))
         cmds += ["D" + u(p) for p in pts[1:]]
@@ -299,6 +313,9 @@ def selftest():
     g = to_gpgl(paths).decode("latin-1")
     assert "M100,100" in g and "D100,300" in g and "D300,300" in g, g   # 10mm角 = 200単位
     assert g.startswith("\x1b\x04FX20\x03FC18\x03"), g   # 刃圧と刃先オフセットは毎回送る
+    # 閉じた形は始点に戻ったあと、1辺目を OVERCUT だけなぞる
+    assert g.rstrip("\x03").endswith("D100,100\x03D100,120\x03M0,0"), g
+    assert to_gpgl(paths, pen=True).decode("latin-1").count("D") == 4   # ペンにはなぞらせない
     assert "FC0\x03" in to_gpgl(paths, pen=True).decode("latin-1")   # ペンには補正をかけない
     # 入れ子の transform も効くか
     svg2 = ('<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20">'
