@@ -2,11 +2,14 @@
 """SVG を GP-GL に変換して Graphtec Craft ROBO に送る。
 
   craftrobo cut.svg              変換して送る
+  craftrobo cut.png              2値ラスタ(黒い領域の輪郭)を切る
   craftrobo -o out.gpgl cut.svg  変換だけ
   craftrobo --pen cut.svg        ペン描画(刃圧とオフセット補正を送らない)
   craftrobo --force 20 cut.svg   刃圧を指定(既定 20)
   craftrobo --speed 6 cut.svg    速度を指定(既定 6、範囲 1〜10)
   craftrobo --offset 18 cut.svg  刃先オフセット補正(既定 18 = 0.45mm)
+  craftrobo --dpi 600 cut.png    画像の解像度(既定は PNG の pHYs から)
+  craftrobo --thresh 128 cut.png 2値化のしきい値(これより暗い画素を切る中身とみなす)
   craftrobo --selftest           自己確認
 
 送信は macOS 標準の CUPS USB バックエンドに任せるので、入れるものは何も無い。
@@ -19,13 +22,157 @@
   厚さ0.08mmのカッティングシート(刃先キャップ0.1mm)は FX16〜26 で切れる。既定は中央の 20
   速度(!)は遅いほど角に切れ残りが出る(刃が抵抗で向きを変えるため)。6以上で消える
 """
-import math, os, re, subprocess, sys, tempfile, time, xml.etree.ElementTree as ET
+import math, os, re, struct, subprocess, sys, tempfile, time, zlib
+import xml.etree.ElementTree as ET
 
 UNIT = 20.0                      # 単位/mm
 NS = "{http://www.w3.org/2000/svg}"
 FLAT = 0.2                       # 曲線を折る間隔(mm)
 OVERCUT = 1.0                    # 閉じた形を一周したあと、余分に切る長さ(mm)
 
+
+# ---- 2値ラスタを輪郭にする ----
+
+def _chunk(typ, data):
+    return (struct.pack(">I", len(data)) + typ + data
+            + struct.pack(">I", zlib.crc32(typ + data) & 0xFFFFFFFF))
+
+
+def read_png(path, thresh=128):
+    """PNG を「黒いか」の行ビット列にする。bit (w-1-x) が画素 x。dpi は pHYs から"""
+    b = open(path, "rb").read()
+    if b[:8] != b"\x89PNG\r\n\x1a\n": sys.exit(f"{path} は PNG ではありません")
+    pos, idat, pal, dpi = 8, [], None, None
+    while pos + 8 <= len(b):
+        ln, typ = struct.unpack(">I4s", b[pos:pos + 8]); pos += 8
+        data = b[pos:pos + ln]; pos += ln + 4
+        if typ == b"IHDR":
+            w, h, depth, ctype, _, _, inter = struct.unpack(">IIBBBBB", data)
+            if inter: sys.exit("インターレース PNG は未対応です")
+        elif typ == b"PLTE": pal = data
+        elif typ == b"pHYs":
+            px, _, unit = struct.unpack(">IIB", data)
+            if unit == 1 and px: dpi = px * 0.0254
+        elif typ == b"IDAT": idat.append(data)
+        elif typ == b"IEND": break
+    nch = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[ctype]
+    bpp = max(1, nch * depth // 8)
+    stride = (w * nch * depth + 7) // 8
+    raw = zlib.decompress(b"".join(idat))
+    rows, prev = [], bytearray(stride)
+    for y in range(h):                              # PNG のフィルタを戻す
+        f = raw[y * (stride + 1)]
+        cur = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = cur[i - bpp] if i >= bpp else 0
+            c = prev[i - bpp] if i >= bpp else 0
+            if f == 1: cur[i] = (cur[i] + a) & 255
+            elif f == 2: cur[i] = (cur[i] + prev[i]) & 255
+            elif f == 3: cur[i] = (cur[i] + (a + prev[i]) // 2) & 255
+            elif f == 4:
+                p = a + prev[i] - c
+                pa, pb, pc = abs(p - a), abs(p - prev[i]), abs(p - c)
+                cur[i] = (cur[i] + (a if pa <= pb and pa <= pc else
+                                    prev[i] if pb <= pc else c)) & 255
+        rows.append(_row_bits(cur, w, depth, ctype, nch, pal, thresh))
+        prev = cur
+    return w, h, rows, dpi
+
+
+def _samples(buf, depth, n):
+    if depth == 8: return buf[:n]
+    if depth == 16: return [buf[2 * i] for i in range(n)]
+    per, mask = 8 // depth, (1 << depth) - 1
+    return [(buf[i // per] >> (8 - depth * (i % per + 1))) & mask for i in range(n)]
+
+
+def _row_bits(buf, w, depth, ctype, nch, pal, thresh):
+    s = _samples(buf, depth, w * nch)
+    mx = (1 << min(depth, 8)) - 1
+    out = []
+    for x in range(w):
+        v = s[x * nch:(x + 1) * nch]
+        if ctype == 3:
+            i = v[0] * 3; r, g, bl = pal[i], pal[i + 1], pal[i + 2]; alpha = 255
+        elif ctype in (0, 4):
+            r = g = bl = v[0] * 255 // mx; alpha = v[1] * 255 // mx if ctype == 4 else 255
+        else:
+            r, g, bl = (c * 255 // mx for c in v[:3]); alpha = v[3] * 255 // mx if ctype == 6 else 255
+        lum = (r * 299 + g * 587 + bl * 114) // 1000
+        lum = 255 - (255 - lum) * alpha // 255          # 透明は白とみなす
+        out.append("1" if lum < thresh else "0")
+    return int("".join(out), 2) if w else 0
+
+
+def _bits(v, w):
+    while v:
+        lsb = v & -v; v ^= lsb
+        yield w - 1 - (lsb.bit_length() - 1)
+
+
+def trace(w, h, rows):
+    """黒い領域の境界を、画素の継ぎ目に沿った閉じた多角形にする(穴も別の輪郭になる)"""
+    nxt = {}
+    def edge(a, b): nxt.setdefault(a, []).append(b)
+    for y in range(h):
+        cur = rows[y]; up = rows[y - 1] if y else 0; dn = rows[y + 1] if y + 1 < h else 0
+        for x in _bits(cur & ~up, w): edge((x + 1, y), (x, y))
+        for x in _bits(cur & ~dn, w): edge((x, y + 1), (x + 1, y + 1))
+        for x in _bits(cur & ~(cur >> 1), w): edge((x, y), (x, y + 1))
+        for x in _bits(cur & ~(cur << 1), w): edge((x + 1, y + 1), (x + 1, y))
+    loops = []
+    while nxt:
+        start = next(iter(nxt)); p = start; loop = [p]
+        while True:
+            e = nxt.get(p)
+            if not e: break
+            q = e.pop()
+            if not e: del nxt[p]
+            loop.append(q); p = q
+            if q == start: break
+        if len(loop) > 3: loops.append(loop)
+    return loops
+
+
+def simplify(pts, tol):
+    """Douglas-Peucker。階段状のギザギザを tol 以内で間引く"""
+    keep = [False] * len(pts); keep[0] = keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j - i < 2: continue
+        ax, ay = pts[i]; bx, by = pts[j]
+        dx, dy = bx - ax, by - ay
+        n = math.hypot(dx, dy)
+        best, bi = -1.0, i
+        for k in range(i + 1, j):
+            px, py = pts[k]
+            d = abs(dx * (ay - py) - (ax - px) * dy) / n if n else math.dist(pts[k], pts[i])
+            if d > best: best, bi = d, k
+        if best > tol:
+            keep[bi] = True; stack += [(i, bi), (bi, j)]
+    return [p for p, k in zip(pts, keep) if k]
+
+
+def _start_at_corner(loop):
+    """閉じた輪郭の始点を角に回す。辺の途中から始まると余計な点が残るため"""
+    pts = loop[:-1] if loop[0] == loop[-1] else loop
+    k = min(range(len(pts)), key=lambda i: (pts[i][1], pts[i][0]))   # 最上段の左端は必ず角
+    pts = pts[k:] + pts[:k]
+    return pts + [pts[0]]
+
+
+def raster_to_paths(path, dpi=None, thresh=128, tol=0.05):
+    w, h, rows, file_dpi = read_png(path, thresh)
+    dpi = dpi or file_dpi
+    if not dpi: sys.exit("解像度が分かりません。--dpi で指定してください")
+    mm = 25.4 / dpi
+    out = []
+    for loop in trace(w, h, rows):
+        loop = _start_at_corner(loop)
+        p = simplify([(x * mm, y * mm) for x, y in loop], tol)
+        if len(p) > 3: out.append(p)
+    return out
 
 # ---- 変換行列 (a,b,c,d,e,f) ----
 def mul(m, n):
@@ -346,6 +493,37 @@ def selftest():
     # フラグが連結された書き方 (A10,10 0 0130,20) も読めるか
     svg4 = svg3.replace("A10,10 0 0 1 30,20", "A10,10 0 0130,20")
     assert len(svg_to_paths(io.StringIO(svg4))[0]) == len(p3)
+    # 2値ラスタ: 100dpi で 50x50px(=12.7mm)の黒四角、中に 10x10px の白穴
+    W = H = 80
+    g = bytearray(255 for _ in range(W * H))
+    for y in range(10, 60):
+        for x in range(10, 60): g[y * W + x] = 0
+    for y in range(30, 40):
+        for x in range(30, 40): g[y * W + x] = 255
+    png = (b"\x89PNG\r\n\x1a\n"
+           + _chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 0, 0, 0, 0))
+           + _chunk(b"pHYs", struct.pack(">IIB", 3937, 3937, 1))        # 100dpi
+           + _chunk(b"IDAT", zlib.compress(b"".join(b"\0" + bytes(g[y*W:(y+1)*W])
+                                                    for y in range(H))))
+           + _chunk(b"IEND", b""))
+    f = tempfile.NamedTemporaryFile(suffix=".png", delete=False); f.write(png); f.close()
+    try:
+        rp = raster_to_paths(f.name)
+        assert len(rp) == 2, f"外周と穴で2本のはず: {len(rp)}"
+        rp.sort(key=lambda p: -len(p))
+        for p, side in ((rp[0], 50), (rp[1], 10)):
+            assert len(p) == 5, p                       # 角4つ + 閉じ
+            xs = [q[0] for q in p]; ys = [q[1] for q in p]
+            w_mm = side * 25.4 / 100
+            # pHYs は整数 px/m なので 100dpi はぴったりには戻らない
+            assert abs(max(xs) - min(xs) - w_mm) < 1e-3, (max(xs) - min(xs), w_mm)
+            assert abs(max(ys) - min(ys) - w_mm) < 1e-3, (max(ys) - min(ys), w_mm)
+        assert abs(min(q[0] for q in rp[0]) - 2.54) < 1e-3   # 10px の余白
+        # 斜めの階段は tol 内で1本の線にまとまるか
+        diag = [(i * 0.01, i * 0.01 + (i % 2) * 0.01) for i in range(200)]
+        assert len(simplify(diag, 0.05)) == 2, len(simplify(diag, 0.05))
+    finally:
+        os.unlink(f.name)
     print("自己確認: OK")
 
 
@@ -353,6 +531,7 @@ def main():
     a = sys.argv[1:]
     if "--selftest" in a: return selftest()
     out = pen = None; force = 20; speed = 6; offset = 18; src = None
+    dpi = None; thresh = 128
     i = 0
     while i < len(a):
         if a[i] == "-o": out = a[i + 1]; i += 2
@@ -360,9 +539,13 @@ def main():
         elif a[i] == "--force": force = int(a[i + 1]); i += 2
         elif a[i] == "--speed": speed = int(a[i + 1]); i += 2
         elif a[i] == "--offset": offset = int(a[i + 1]); i += 2
+        elif a[i] == "--dpi": dpi = float(a[i + 1]); i += 2
+        elif a[i] == "--thresh": thresh = int(a[i + 1]); i += 2
         else: src = a[i]; i += 1
     if not src: sys.exit(__doc__)
-    data = to_gpgl(svg_to_paths(src), pen=pen, force=force, speed=speed, offset=offset)
+    paths = raster_to_paths(src, dpi, thresh) if src.lower().endswith(".png") \
+            else svg_to_paths(src)
+    data = to_gpgl(paths, pen=pen, force=force, speed=speed, offset=offset)
     if out:
         open(out, "wb").write(data); print(f"{out}: {len(data)} バイト")
     else:
