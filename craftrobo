@@ -650,14 +650,18 @@ def main():
         else: src = a[i]; i += 1
     if not src: sys.exit(__doc__)
     raster = open(src, "rb").read(2) in (b"\x89P", b"P4")   # PNG か PBM か
+    t0 = time.time()
     paths = raster_to_paths(src, dpi, thresh) if raster else svg_to_paths(src)
     data = to_gpgl(paths, pen=pen, force=force, speed=speed, offset=offset)
+    conv = time.time() - t0
     if out == "-":
         sys.stdout.buffer.write(data)
     elif out:
         open(out, "wb").write(data); print(f"{out}: {len(data)} バイト")
     else:
-        send(data); print(f"送信: {len(data)} バイト")
+        t1 = time.time()
+        send(data)        # 切り終わるまで戻らない
+        print(f"送信: {len(data)} バイト (変換 {conv:.0f}秒, カット {time.time() - t1:.0f}秒)")
 
 
 if __name__ == "__main__":
