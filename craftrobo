@@ -4,7 +4,7 @@
   craftrobo cut.svg              変換して送る
   craftrobo -o out.gpgl cut.svg  変換だけ
   craftrobo --pen cut.svg        ペン描画(刃圧とオフセット補正を送らない)
-  craftrobo --force 10 cut.svg   刃圧を指定
+  craftrobo --force 20 cut.svg   刃圧を指定(既定 20)
   craftrobo --offset 18 cut.svg  刃先オフセット補正(既定 18 = 0.45mm)
   craftrobo --selftest           自己確認
 
@@ -14,6 +14,7 @@
   1単位 = 0.05mm (20単位/mm)
   GP-GL の X = 紙送り方向(SVG の y)、Y = キャリッジ方向(SVG の x)
   FC(刃先オフセット)の 1単位 = 0.025mm。FC0 で角が 0.47mm 丸まり、FC18 でゼロになる
+  厚さ0.08mmのカッティングシート(刃先キャップ0.1mm)は FX16〜26 で切れる。既定は中央の 20
 """
 import math, os, re, subprocess, sys, tempfile, time, xml.etree.ElementTree as ET
 
@@ -233,10 +234,11 @@ def svg_to_paths(src):
     return out
 
 
-def to_gpgl(paths, pen=False, force=None, speed=None, offset=18):
+def to_gpgl(paths, pen=False, force=20, speed=None, offset=18):
     """点列を GP-GL に。X=紙送り(SVG の y)、Y=キャリッジ(SVG の x)"""
     cmds = []
     if speed: cmds.append(f"!{speed}")
+    # 機械は最後に受けた刃圧を覚えているので、毎回送って状態を固定する
     if force and not pen: cmds.append(f"FX{force}")
     cmds.append(f"FC{0 if pen else offset}")   # 刃先が軸より後ろにある分の補正。単位 0.025mm
     for pts in paths:
@@ -296,7 +298,7 @@ def selftest():
            [(5, 5), (15, 5), (15, 15), (5, 15), (5, 5)], paths[0]
     g = to_gpgl(paths).decode("latin-1")
     assert "M100,100" in g and "D100,300" in g and "D300,300" in g, g   # 10mm角 = 200単位
-    assert g.startswith("\x1b\x04FC18\x03"), g        # 刃先オフセット補正(実測値)
+    assert g.startswith("\x1b\x04FX20\x03FC18\x03"), g   # 刃圧と刃先オフセットは毎回送る
     assert "FC0\x03" in to_gpgl(paths, pen=True).decode("latin-1")   # ペンには補正をかけない
     # 入れ子の transform も効くか
     svg2 = ('<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20">'
@@ -320,7 +322,7 @@ def selftest():
 def main():
     a = sys.argv[1:]
     if "--selftest" in a: return selftest()
-    out = pen = None; force = speed = None; offset = 18; src = None
+    out = pen = None; force = 20; speed = None; offset = 18; src = None
     i = 0
     while i < len(a):
         if a[i] == "-o": out = a[i + 1]; i += 2
