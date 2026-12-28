@@ -143,6 +143,32 @@ Arial Black で `caciocavallo` を 170mm 幅で切り、カス取りしてアプ
 Python 側のままです。**デバイスは PAPPL ではなく `craftrobo` が開く**ので、キューの
 device-uri は `file:///dev/null` で構いません。
 
+### 配布用のパッケージ
+
+```
+./build-pappl-deps.sh      # 1回だけ。ユニバーサルの部品を作る(30〜60分)
+./build-pkg.sh 1.0
+```
+
+できた pkg を入れると、**そのままプリンタ一覧に出ます**。postinstall が root で
+`craftroboapp add` を実行するので、LaunchDaemon として常駐し、ログイン前から
+どのユーザーでも使えます。
+
+| 入るもの | 場所 |
+|---|---|
+| プリンタアプリ | `/usr/local/libexec/craftrobo/craftrobopappl` |
+| 変換と送信 | `/usr/local/bin/craftrobo` |
+| 常駐の管理 | `/usr/local/bin/craftroboapp` |
+| 文字を切る道具 | `/usr/local/bin/ttf2svg` |
+
+署名と公証は「できるならする」作りです。証明書が無ければ未署名の pkg ができます。
+
+```
+CRAFTROBO_NOTARY=<notarytool のプロファイル名> ./build-pkg.sh 1.0
+```
+
+### 手で動かす
+
 ```
 ./build-pappl.sh /path/to/pappl-1.4.12
 ./craftroboapp add
