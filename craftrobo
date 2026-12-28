@@ -485,50 +485,12 @@ def device_uri(fresh=False):
     sys.exit("プリンタが見つかりません。電源と USB を確認してください(CRAFTROBO_URI で指定もできます)")
 
 
-def backend(path, reply=None, fresh=False):
-    """CUPS の usb バックエンドにファイルを1つ送る。
-    reply を渡すと、機械の返事(バックエンドは fd 3 に出す)をそのファイルに書く"""
+def backend(path, fresh=False):
+    """CUPS の usb バックエンドにファイルを1つ送る"""
     argv = ["/usr/libexec/cups/backend/usb", "1", os.environ.get("USER", "me"),
             "craftrobo", "1", "", path]
-    if reply:
-        argv = ["sh", "-c", 'r="$1"; shift; exec 3>"$r"; exec "$@"', "sh", reply] + argv
     return subprocess.run(argv, env=dict(os.environ, DEVICE_URI=device_uri(fresh)),
                           capture_output=True, text=True)
-
-
-def status():
-    """ESC ENQ で状態を聞く。0=レディ 1=動作中。キャリッジは動かない"""
-    with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as q:
-        q.write(b"\x1b\x05"); qp = q.name
-    ap = qp + ".reply"
-    try:
-        backend(qp, ap)
-        return (open(ap, "rb").read(1) if os.path.exists(ap) else b"").decode("latin-1")
-    finally:
-        for f in (qp, ap):
-            if os.path.exists(f): os.unlink(f)
-
-
-def wait_done(timeout=900):
-    """切り終わりを待つ。
-
-    この機械は長いジョブの途中で一度休む。1〜2分動かなくなってから勝手に再開する。
-    順番を変えても詰め物をしても起きるので、機械側の都合(モーター保護など)。
-    送信中は切りながら受け取る(流量制御で書き込みが待たされる)ので、
-    「送信完了」はまだ切り終わりではない。これを待たないと直後にカス取りして
-    「切れてない」と誤解する"""
-    t0, silent = time.time(), 0
-    while time.time() - t0 < timeout:
-        st = status()
-        if st == "0": return True
-        # 返事そのものが来ないなら聞くのを諦める。USB が混んでいると問い合わせも
-        # 通らないので、ここで粘ると切り終わっているのに15分待たされる
-        silent = silent + 1 if st == "" else 0
-        if silent >= 3:
-            sys.stderr.write("機械が状態を返さないので、切り終わりの確認は諦めます\n")
-            return True
-        time.sleep(3)
-    return False
 
 
 def send(data):
@@ -544,8 +506,6 @@ def send(data):
             sys.exit(f"送信できませんでした(終了コード {r.returncode})\n{r.stderr[-400:]}")
     finally:
         os.unlink(path)
-    if not wait_done():
-        sys.stderr.write("切り終わりを確認できませんでした(待ちすぎたので諦めます)\n")
 
 
 def selftest():
@@ -639,15 +599,6 @@ def selftest():
     assert all(math.dist(a, b) <= FLAT + 1e-9 for a, b in zip([pts[0]] + sp, sp)), "split に長い線分が残る"
     assert sum(math.dist(a, b) for a, b in zip([pts[0]] + sp, sp)) == 15.0, "split が形を変えている"
 
-    g = globals(); real, seen = g["status"], []
-    g["status"] = lambda: (seen.append(1), ["1", "1", "0"][len(seen) - 1])[1]
-    t = time.time(); assert wait_done() and len(seen) == 3, "wait_done がレディで止まらない"
-    assert time.time() - t >= 6, "問い合わせの間隔が空いていない"
-    seen.clear()
-    g["status"] = lambda: (seen.append(1), "")[1]          # 機械が返事をしない
-    t = time.time(); assert wait_done(timeout=60) and len(seen) == 3, "無反応で諦めていない"
-    assert time.time() - t < 10, "無反応なのに粘っている"
-    g["status"] = real
 
     print("自己確認: OK")
 
