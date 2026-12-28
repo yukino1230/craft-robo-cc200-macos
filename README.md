@@ -154,6 +154,10 @@ device-uri は `file:///dev/null` で構いません。
 `craftroboapp add` を実行するので、LaunchDaemon として常駐し、ログイン前から
 どのユーザーでも使えます。
 
+できるものは **arm64 と x86_64 のユニバーサル**で、**macOS 11 以降**で動きます
+（インストーラが動作条件として宣言するので、それ未満の Mac では弾かれます）。
+下限は `CRAFTROBO_DEPLOY` で変えられます。
+
 | 入るもの | 場所 |
 |---|---|
 | プリンタアプリ | `/usr/local/libexec/craftrobo/craftrobopappl` |

@@ -9,6 +9,10 @@
 #
 # PAPPL は TLS に OpenSSL か GnuTLS を要求する(macOS の Security.framework は使えない)。
 set -eu
+
+# 配布物なので、ビルドした Mac の OS が下限にならないようにする。指定しないと
+# minos がビルド環境の版になり、それ未満の Mac では動かないものが出来上がる
+export MACOSX_DEPLOYMENT_TARGET="${CRAFTROBO_DEPLOY:-11.0}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DEPS="$HERE/build/deps"
 # 配布用のユニバーサル部品があればそれを使う(build-pappl-deps.sh が作る)
