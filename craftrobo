@@ -240,11 +240,15 @@ def overcut(pts):
     """切り始めは刃が前の向きのまま下りるので、その分が切り残る。
     閉じた形は一周したあと1辺目を少しなぞって、切り残しを消す。"""
     if len(pts) < 3 or math.dist(pts[0], pts[-1]) > 0.01: return pts
-    d = math.dist(pts[0], pts[1])
-    if d < 1e-6: return pts
-    t = min(OVERCUT, d) / d
-    return pts + [(pts[0][0] + (pts[1][0] - pts[0][0]) * t,
-                   pts[0][1] + (pts[1][1] - pts[0][1]) * t)]
+    extra, rest = [], OVERCUT          # 曲線は FLAT 刻みに折れているので、何点かまたぐ
+    for a, b in zip(pts, pts[1:]):
+        d = math.dist(a, b)
+        if d < 1e-9: continue
+        if d >= rest:
+            extra.append((a[0] + (b[0] - a[0]) * rest / d, a[1] + (b[1] - a[1]) * rest / d))
+            break
+        extra.append(b); rest -= d
+    return pts + extra
 
 
 def to_gpgl(paths, pen=False, force=20, speed=None, offset=18):
@@ -316,6 +320,12 @@ def selftest():
     # 閉じた形は始点に戻ったあと、1辺目を OVERCUT だけなぞる
     assert g.rstrip("\x03").endswith("D100,100\x03D100,120\x03M0,0"), g
     assert to_gpgl(paths, pen=True).decode("latin-1").count("D") == 4   # ペンにはなぞらせない
+    # 曲線は FLAT 刻みなので、1辺だけでは OVERCUT に足りない。何点かまたげているか
+    circ = svg_to_paths(io.StringIO(svg.replace('<rect x="5" y="5" width="10" height="10"/>',
+                                                '<circle cx="10" cy="10" r="5"/>')))[0]
+    ext = overcut(circ)[len(circ):]
+    assert len(ext) > 1, ext
+    assert abs(sum(math.dist(a, b) for a, b in zip([circ[0]] + ext, ext)) - OVERCUT) < 1e-6, ext
     assert "FC0\x03" in to_gpgl(paths, pen=True).decode("latin-1")   # ペンには補正をかけない
     # 入れ子の transform も効くか
     svg2 = ('<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20">'
