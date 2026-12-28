@@ -184,7 +184,17 @@ craftroboapp remove [名前]               キューを消す(サーバは残る
 craftroboapp stop [--purge]              サーバを止める
 ```
 
-`sudo` を付けると LaunchDaemon になり、ログインしていなくても動きます。
+`sudo` を付けると LaunchDaemon になり、ログインしていなくても、どのユーザーからも
+使えます。**pkg で入れた場合はこちら**です。
+
+**`sudo` の有無で見る先が変わります。**`sudo` 無しの `craftroboapp list` は自分の
+LaunchAgent しか見ないので、pkg で入れた常駐は「登録されていません」と出ます。
+pkg で入れたものを触るときは `sudo` を付けてください。
+
+```
+sudo craftroboapp list      # pkg で入れた常駐を見る
+craftroboapp list           # 自分で add した常駐を見る
+```
 
 ### 刃圧と速度をどこで設定するか
 
