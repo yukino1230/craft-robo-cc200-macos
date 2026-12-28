@@ -127,7 +127,8 @@ EOF
 # iPhone / iPad は _ipp を使うので、この回避は要らない。
 add_cups_queue() {
   local q="$1" port="$2"
-  if lpstat -v "$q" >/dev/null 2>&1; then
+  # lpstat -v は在っても無くても成功するので、出力の有無で判定する
+  if [ -n "$(lpstat -v "$q" 2>/dev/null)" ]; then
     echo "==> macOS のキューは作成済みです: $q"
     return 0
   fi

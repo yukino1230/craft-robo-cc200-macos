@@ -105,16 +105,41 @@ cr_rwriteline(pappl_job_t *job, pappl_pr_options_t *options, pappl_device_t *dev
 }
 
 
+/* 材料ごとの刃圧。印刷ダイアログで選べるのはここだけなので、ジョブごとに
+   変えたいもの(＝材料)をここに置く。数値そのものは設定画面で上書きできる。
+   刃圧は刃先調整キャップの出し量でも変わるので、あくまで目安 */
+static const struct { const char *type; int force; } MATERIAL[] =
+{
+  { "self-adhesive-film",  22 },   /* カッティングシート 0.08mm。実測で確認した値 */
+  { "labels",              10 },   /* ラベル紙。0.2mm キャップでの実測。12 で台紙まで切れた */
+  { "cardstock",           26 }
+};
+
+
+static int                              /* O - 刃圧 */
+material_force(const char *type)        /* I - media-type */
+{
+  size_t i;
+
+  for (i = 0; i < sizeof(MATERIAL) / sizeof(MATERIAL[0]); i ++)
+    if (type && !strcmp(type, MATERIAL[i].type))
+      return (MATERIAL[i].force);
+
+  return (MATERIAL[0].force);
+}
+
+
 static bool
 cr_rendpage(pappl_job_t *job, pappl_pr_options_t *options, pappl_device_t *device, unsigned page)
 {
   ctx_t *ctx = (ctx_t *)papplJobGetData(job);
-  char   path[256], cmd[1024], line[512];
-  int    fd, status;
-  FILE  *fp;
-  bool   ok = false;
+  char       path[256], cmd[1024], line[512];
+  int        fd, status, force, speed, offset;
+  const char *val;
+  FILE      *fp;
+  bool       ok = false;
 
-  (void)options; (void)device; (void)page;
+  (void)device; (void)page;
   if (!ctx || !ctx->bits)
     return (false);
 
@@ -128,7 +153,21 @@ cr_rendpage(pappl_job_t *job, pappl_pr_options_t *options, pappl_device_t *devic
   fwrite(ctx->bits, ctx->stride, ctx->height, fp);
   fclose(fp);
 
-  snprintf(cmd, sizeof(cmd), "'%s' --dpi %u '%s' 2>&1", helper(), ctx->dpi, path);
+  force  = material_force(options->media.type);
+  speed  = 6;
+  offset = 18;
+  if ((val = cupsGetOption("blade-force", options->num_vendor, options->vendor)) != NULL &&
+      atoi(val) > 0)
+    force = atoi(val);                  /* 0 は「材料まかせ」 */
+  if ((val = cupsGetOption("cut-speed", options->num_vendor, options->vendor)) != NULL)
+    speed = atoi(val);
+  if ((val = cupsGetOption("blade-offset", options->num_vendor, options->vendor)) != NULL)
+    offset = atoi(val);
+
+  papplLogJob(job, PAPPL_LOGLEVEL_INFO, "材料 %s: 刃圧 %d, 速度 %d, オフセット %d",
+              options->media.type, force, speed, offset);
+  snprintf(cmd, sizeof(cmd), "'%s' --dpi %u --force %d --speed %d --offset %d '%s' 2>&1",
+           helper(), ctx->dpi, force, speed, offset, path);
   if ((fp = popen(cmd, "r")) == NULL)
   {
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "craftrobo を起動できません: %s", helper());
@@ -178,11 +217,27 @@ static const char * const MEDIA[] =
   "roll_max_190x3000mm"
 };
 
+/* PAPPL の設定画面は素のキーで引く。CUPS が PPD を作るときは PWG の決まりに
+   従って「属性名.値」で引くので、両方書いておく(片方だけだと英語のまま出る) */
 static const char STRINGS_JA[] =
   "\"custom_190x100_190x100mm\" = \"ロール 190×100mm\";\n"
   "\"custom_190x297_190x297mm\" = \"ロール 190×297mm\";\n"
   "\"main-roll\" = \"ロール\";\n"
-  "\"labels\" = \"カッティングシート\";\n";
+  "\"self-adhesive-film\" = \"カッティングシート\";\n"
+  "\"labels\" = \"ラベル紙\";\n"
+  "\"cardstock\" = \"厚手のシート\";\n"
+  "\"blade-force\" = \"刃圧(0=材料まかせ)\";\n"
+  "\"cut-speed\" = \"速度\";\n"
+  "\"blade-offset\" = \"刃先オフセット\";\n"
+  "\"media\" = \"用紙\";\n"
+  "\"media.custom_190x100_190x100mm\" = \"ロール 190×100mm\";\n"
+  "\"media.custom_190x297_190x297mm\" = \"ロール 190×297mm\";\n"
+  "\"media-source\" = \"給紙\";\n"
+  "\"media-source.main-roll\" = \"ロール\";\n"
+  "\"media-type\" = \"材料\";\n"
+  "\"media-type.self-adhesive-film\" = \"カッティングシート\";\n"
+  "\"media-type.labels\" = \"ラベル紙\";\n"
+  "\"media-type.cardstock\" = \"厚手のシート\";\n";
 
 
 static bool
@@ -191,7 +246,7 @@ cr_driver(pappl_system_t *system, const char *driver_name, const char *device_ur
 {
   int i;
 
-  (void)system; (void)driver_name; (void)device_uri; (void)device_id; (void)attrs; (void)data;
+  (void)system; (void)driver_name; (void)device_uri; (void)device_id; (void)data;
 
   papplCopyString(d->make_and_model, "Graphtec Craft ROBO CC200-20", sizeof(d->make_and_model));
   d->kind            = PAPPL_KIND_ROLL;
@@ -218,8 +273,10 @@ cr_driver(pappl_system_t *system, const char *driver_name, const char *device_ur
 
   d->num_source = 1;
   d->source[0]  = "main-roll";
-  d->num_type   = 1;
-  d->type[0]    = "labels";
+  papplCopyString(d->media_default.type, MATERIAL[0].type, sizeof(d->media_default.type));
+  d->num_type   = (int)(sizeof(MATERIAL) / sizeof(MATERIAL[0]));
+  for (i = 0; i < d->num_type; i ++)
+    d->type[i] = MATERIAL[i].type;
 
   /* 余白はデザイン側の余白で取る。ここで余白を作るとロール上の位置がずれる */
   d->borderless = true;
@@ -228,7 +285,7 @@ cr_driver(pappl_system_t *system, const char *driver_name, const char *device_ur
 
   papplCopyString(d->media_ready[0].size_name, MEDIA[1], sizeof(d->media_ready[0].size_name));
   papplCopyString(d->media_ready[0].source, "main-roll", sizeof(d->media_ready[0].source));
-  papplCopyString(d->media_ready[0].type, "labels", sizeof(d->media_ready[0].type));
+  papplCopyString(d->media_ready[0].type, MATERIAL[0].type, sizeof(d->media_ready[0].type));
   d->media_ready[0].size_width  = CUT_WIDTH;
   d->media_ready[0].size_length = 29700;
   d->media_default = d->media_ready[0];
@@ -236,6 +293,20 @@ cr_driver(pappl_system_t *system, const char *driver_name, const char *device_ur
   d->rstartjob_cb  = cr_rstartjob;
   d->rstartpage_cb = cr_rstartpage;
   d->rwriteline_cb = cr_rwriteline;
+  /* 印刷ダイアログには出ない(macOS は IPP Everywhere の決まった項目しか見ない)。
+     設定画面 http://localhost:<ポート>/ から機械ごとの校正値として決める */
+  d->vendor[d->num_vendor ++] = "blade-force";
+  d->vendor[d->num_vendor ++] = "cut-speed";
+  d->vendor[d->num_vendor ++] = "blade-offset";
+
+  *attrs = ippNew();
+  ippAddInteger(*attrs, IPP_TAG_PRINTER, IPP_TAG_INTEGER, "blade-force-default", 0);
+  ippAddRange(*attrs, IPP_TAG_PRINTER, "blade-force-supported", 0, 30);
+  ippAddInteger(*attrs, IPP_TAG_PRINTER, IPP_TAG_INTEGER, "cut-speed-default", 6);
+  ippAddRange(*attrs, IPP_TAG_PRINTER, "cut-speed-supported", 1, 10);
+  ippAddInteger(*attrs, IPP_TAG_PRINTER, IPP_TAG_INTEGER, "blade-offset-default", 18);
+  ippAddRange(*attrs, IPP_TAG_PRINTER, "blade-offset-supported", 0, 40);
+
   d->rendpage_cb   = cr_rendpage;
   d->rendjob_cb    = cr_rendjob;
   return (true);
