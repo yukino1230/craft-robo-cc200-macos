@@ -505,9 +505,18 @@ def wait_done(timeout=900):
     return False
 
 
+# 空コマンドの詰め物。機械のバッファは実測で約5KB(5873バイトの送信に25秒、
+# そのあと切り残りが130秒かかったので、閉じた時点で約4.9KB残っていた計算)
+PAD = b"\x03" * 16384
+
+
 def send(data):
+    # 詰め物をつけて、切り終わるまで USB を閉じないようにする。閉じると機械は
+    # バッファにデータを残したまま止まり、数分してから勝手に再開してしまう。
+    # 詰め物はバッファが空いたぶんしか入らないので、送り終えた時点で
+    # 本当の切り込みは全部終わっている
     with tempfile.NamedTemporaryFile(suffix=".gpgl", delete=False) as f:
-        f.write(data); path = f.name
+        f.write(data + PAD); path = f.name
     try:
         r = backend(path)
         if r.returncode != 0:
