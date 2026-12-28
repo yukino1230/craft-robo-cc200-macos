@@ -459,9 +459,17 @@ def to_gpgl(paths, pen=False, force=22, speed=6, offset=18):
 CACHE = os.path.expanduser("~/.cache/craftrobo-uri")
 
 
-def device_uri():
-    """lpinfo は送信直後などに機械を列挙しないことがあるので、前回の URI を覚えておく"""
+def device_uri(fresh=False):
+    """lpinfo は送信直後などに機械を列挙しないことがあるので、前回の URI を覚えておく。
+
+    覚えた URI を先に使う。lpinfo は USB が混んでいると数分帰ってこない(timeout を
+    付けても、カーネルの USB 待ちに入ったプロセスは kill しても死なない)。実測で113秒。
+    macOS の accessoryupdaterd がこの機械を掴み続けるので、繋いでいる間ずっと混む。
+    URI には製造番号が入っていて機械ごとに変わらないので、覚えたもので当たる。
+    外れたときだけ fresh=True で lpinfo に回る"""
     if os.environ.get("CRAFTROBO_URI"): return os.environ["CRAFTROBO_URI"]
+    if not fresh and os.path.exists(CACHE):
+        return open(CACHE).read().strip()
     for attempt in range(3):            # 列挙は取りこぼすことがあるので数回試す
         try:
             for line in subprocess.run(["/usr/sbin/lpinfo", "-v"], capture_output=True, text=True,
@@ -474,21 +482,17 @@ def device_uri():
         except Exception:
             pass
         if attempt < 2: time.sleep(1.5)
-    if os.path.exists(CACHE):
-        uri = open(CACHE).read().strip()
-        sys.stderr.write(f"lpinfo が見つけられないので、前回の {uri} を使います\n")
-        return uri
     sys.exit("プリンタが見つかりません。電源と USB を確認してください(CRAFTROBO_URI で指定もできます)")
 
 
-def backend(path, reply=None):
+def backend(path, reply=None, fresh=False):
     """CUPS の usb バックエンドにファイルを1つ送る。
     reply を渡すと、機械の返事(バックエンドは fd 3 に出す)をそのファイルに書く"""
     argv = ["/usr/libexec/cups/backend/usb", "1", os.environ.get("USER", "me"),
             "craftrobo", "1", "", path]
     if reply:
         argv = ["sh", "-c", 'r="$1"; shift; exec 3>"$r"; exec "$@"', "sh", reply] + argv
-    return subprocess.run(argv, env=dict(os.environ, DEVICE_URI=device_uri()),
+    return subprocess.run(argv, env=dict(os.environ, DEVICE_URI=device_uri(fresh)),
                           capture_output=True, text=True)
 
 
@@ -525,6 +529,10 @@ def send(data):
         f.write(data); path = f.name
     try:
         r = backend(path)
+        if r.returncode != 0 and os.path.exists(CACHE):
+            os.unlink(CACHE)             # 覚えた URI が外れていた。探し直して1度だけやり直す
+            sys.stderr.write("覚えていたアドレスで送れなかったので、探し直します\n")
+            r = backend(path, fresh=True)
         if r.returncode != 0:
             sys.exit(f"送信できませんでした(終了コード {r.returncode})\n{r.stderr[-400:]}")
     finally:
