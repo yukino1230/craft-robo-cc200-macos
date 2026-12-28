@@ -145,11 +145,32 @@ device-uri は `file:///dev/null` で構いません。
 
 ```
 ./build-pappl.sh /path/to/pappl-1.4.12
-CRAFTROBO=$PWD/craftrobo ./craftrobopappl server -o server-port=8633 &
-./craftrobopappl add -o server-port=8633 -d CraftROBO -v file:///dev/null -m craftrobo
+./craftroboapp add
 ```
 
+`craftroboapp` が launchd に登録するので、**ログインすると勝手に起動します**。
 設定画面は http://localhost:8633 です。
+
+```
+craftroboapp add [名前] [--port 8633]    登録して起動する
+craftroboapp list                        状態を見る
+craftroboapp remove [名前]               キューを消す(サーバは残る)
+craftroboapp stop [--purge]              サーバを止める
+```
+
+`sudo` を付けると LaunchDaemon になり、ログインしていなくても動きます。
+
+### macOS のキューは TLS なしで作る
+
+macOS の CUPS は Bonjour で見つけた **`_ipps`（TLS）** を選び、PAPPL の自己署名証明書を
+信用せずにキューを止めます（`cups-pki-invalid`）。ジョブは CUPS 側で止まったままになり、
+PAPPL には届きません。
+
+同じ Mac から使う分に TLS は要らないので、`craftroboapp add` は
+`ipp://localhost:<ポート>/ipp/print/<名前>` を直接指すキューを作ります。
+
+**iPhone / iPad はこの回避が要りません。**iOS の AirPrint は `_ipp`（TLS なし）を使うので、
+Bonjour で見つけたものがそのまま使えます。
 
 - 8bit グレーで受け取って、自分で 128 で2値にします。1bit を許すとクライアントが網点に
   してしまい、塗りつぶしが点の集まりになって輪郭追跡が壊れます
