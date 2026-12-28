@@ -517,9 +517,16 @@ def wait_done(timeout=900):
     送信中は切りながら受け取る(流量制御で書き込みが待たされる)ので、
     「送信完了」はまだ切り終わりではない。これを待たないと直後にカス取りして
     「切れてない」と誤解する"""
-    t0 = time.time()
+    t0, silent = time.time(), 0
     while time.time() - t0 < timeout:
-        if status() == "0": return True
+        st = status()
+        if st == "0": return True
+        # 返事そのものが来ないなら聞くのを諦める。USB が混んでいると問い合わせも
+        # 通らないので、ここで粘ると切り終わっているのに15分待たされる
+        silent = silent + 1 if st == "" else 0
+        if silent >= 3:
+            sys.stderr.write("機械が状態を返さないので、切り終わりの確認は諦めます\n")
+            return True
         time.sleep(3)
     return False
 
@@ -636,6 +643,10 @@ def selftest():
     g["status"] = lambda: (seen.append(1), ["1", "1", "0"][len(seen) - 1])[1]
     t = time.time(); assert wait_done() and len(seen) == 3, "wait_done がレディで止まらない"
     assert time.time() - t >= 6, "問い合わせの間隔が空いていない"
+    seen.clear()
+    g["status"] = lambda: (seen.append(1), "")[1]          # 機械が返事をしない
+    t = time.time(); assert wait_done(timeout=60) and len(seen) == 3, "無反応で諦めていない"
+    assert time.time() - t < 10, "無反応なのに粘っている"
     g["status"] = real
 
     print("自己確認: OK")
