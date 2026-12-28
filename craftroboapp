@@ -126,14 +126,13 @@ EOF
 # 要らないので、TLS なしで直接指すキューをこちらで作っておく。
 # iPhone / iPad は _ipp を使うので、この回避は要らない。
 add_cups_queue() {
-  local q="$1" port="$2"
-  # lpstat -v は在っても無くても成功するので、出力の有無で判定する
-  if [ -n "$(lpstat -v "$q" 2>/dev/null)" ]; then
-    echo "==> macOS のキューは作成済みです: $q"
-    return 0
-  fi
+  local q="$1" port="$2" verb="作成"
+  # PPD はキューを作った時点のサーバの申告だけで決まる。版が上がって選べる項目が
+  # 増えても、キューが在るからと素通りすると古い PPD のままになり、印刷ダイアログに
+  # 出てこない。lpstat -v は在っても無くても成功するので、出力の有無で判定する
+  [ -n "$(lpstat -v "$q" 2>/dev/null)" ] && verb="作り直し"
   if lpadmin -p "$q" -E -v "ipp://localhost:$port/ipp/print/$q" -m everywhere 2>/dev/null; then
-    echo "==> macOS のキューを作成: $q (TLS なしで直接繋ぐ)"
+    echo "==> macOS のキューを$verb: $q (TLS なしで直接繋ぐ)"
   else
     echo "==> macOS のキューは作れませんでした(管理者権限が要ります)"
     echo "    手で作る場合: lpadmin -p $q -E -v ipp://localhost:$port/ipp/print/$q -m everywhere"
