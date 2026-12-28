@@ -5,6 +5,7 @@
   craftrobo -o out.gpgl cut.svg  変換だけ
   craftrobo --pen cut.svg        ペン描画(刃圧とオフセット補正を送らない)
   craftrobo --force 20 cut.svg   刃圧を指定(既定 20)
+  craftrobo --speed 5 cut.svg    速度を指定(既定 5、範囲 1〜10)
   craftrobo --offset 18 cut.svg  刃先オフセット補正(既定 18 = 0.45mm)
   craftrobo --selftest           自己確認
 
@@ -16,6 +17,7 @@
   閉じた形は始点に戻ったあと 1mm 余分に切る(切り始めの切り残しを消すため)
   FC(刃先オフセット)の 1単位 = 0.025mm。FC0 で角が 0.47mm 丸まり、FC18 でゼロになる
   厚さ0.08mmのカッティングシート(刃先キャップ0.1mm)は FX16〜26 で切れる。既定は中央の 20
+  速度(!)は 1〜10 で切れ味に差が出ない。既定は中央の 5
 """
 import math, os, re, subprocess, sys, tempfile, time, xml.etree.ElementTree as ET
 
@@ -251,11 +253,11 @@ def overcut(pts):
     return pts + extra
 
 
-def to_gpgl(paths, pen=False, force=20, speed=None, offset=18):
+def to_gpgl(paths, pen=False, force=20, speed=5, offset=18):
     """点列を GP-GL に。X=紙送り(SVG の y)、Y=キャリッジ(SVG の x)"""
+    # 機械は最後に受けた速度と刃圧を覚えているので、毎回送って状態を固定する
     cmds = []
     if speed: cmds.append(f"!{speed}")
-    # 機械は最後に受けた刃圧を覚えているので、毎回送って状態を固定する
     if force and not pen: cmds.append(f"FX{force}")
     cmds.append(f"FC{0 if pen else offset}")   # 刃先が軸より後ろにある分の補正。単位 0.025mm
     for pts in paths:
@@ -316,10 +318,11 @@ def selftest():
            [(5, 5), (15, 5), (15, 15), (5, 15), (5, 5)], paths[0]
     g = to_gpgl(paths).decode("latin-1")
     assert "M100,100" in g and "D100,300" in g and "D300,300" in g, g   # 10mm角 = 200単位
-    assert g.startswith("\x1b\x04FX20\x03FC18\x03"), g   # 刃圧と刃先オフセットは毎回送る
+    assert g.startswith("\x1b\x04!5\x03FX20\x03FC18\x03"), g   # 速度・刃圧・オフセットは毎回送る
     # 閉じた形は始点に戻ったあと、1辺目を OVERCUT だけなぞる
     assert g.rstrip("\x03").endswith("D100,100\x03D100,120\x03M0,0"), g
     assert to_gpgl(paths, pen=True).decode("latin-1").count("D") == 4   # ペンにはなぞらせない
+    assert "FX" not in to_gpgl(paths, pen=True).decode("latin-1")
     # 曲線は FLAT 刻みなので、1辺だけでは OVERCUT に足りない。何点かまたげているか
     circ = svg_to_paths(io.StringIO(svg.replace('<rect x="5" y="5" width="10" height="10"/>',
                                                 '<circle cx="10" cy="10" r="5"/>')))[0]
@@ -349,7 +352,7 @@ def selftest():
 def main():
     a = sys.argv[1:]
     if "--selftest" in a: return selftest()
-    out = pen = None; force = 20; speed = None; offset = 18; src = None
+    out = pen = None; force = 20; speed = 5; offset = 18; src = None
     i = 0
     while i < len(a):
         if a[i] == "-o": out = a[i + 1]; i += 2
