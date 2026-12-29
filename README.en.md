@@ -569,10 +569,41 @@ place.** The two passes did not show up as separate lines; they fell inside the 
 0.15 mm stroke, the largest difference across the four edges being 0.40 mm. **Loading
 error is absorbed** — which is the whole point of using marks.
 
-That said, **none of this is implemented in `craftrobo`**. Adding it means deciding how
-registration-marked input is accepted — in particular how the cut geometry is guaranteed
-to share the printed design's coordinate system. A search takes over twenty seconds, which
-**does not fit the current design of exiting as soon as the data has been sent**, either.
+### Deliberately not implemented, but kept implementable
+
+**`craftrobo` will not get a registration-mark feature.** While
+[Silhouette Studio](https://www.silhouetteamerica.com/software) is free, runs on macOS and
+reads this machine's marks, there is no reason to build the same thing twice.
+
+**It gets built when that stops being true.** Silhouette's own documentation already
+contradicts itself — its supported-machine table lists the Craft ROBO while the same page
+says Studio is not compatible with any other brand. This is a 2005 OEM machine. Support
+will lapse. When it does, ordinary cutting still works through `craftrobo`, and **marks are
+the only thing that disappears**.
+
+This section is the insurance. **Once the official software is gone the capture can never
+be taken again**, so it was taken while it could be.
+
+The shape it would take is probably a pair of CLI subcommands. If one tool emits both the
+printable file and the cut, **the two share a coordinate system by construction**.
+
+```
+craftrobo marks design.svg -o print.pdf   # design plus marks; print this
+craftrobo cut --regmarks design.svg       # search, then cut in the marks' frame
+```
+
+The mark margin is the fixed 15.88 mm, so **both steps derive everything from the page
+size**. No new file format, no metadata handed between steps.
+
+```
+TB123 arguments = (page height - 2*15.88, page width - 2*15.88) * 20
+cut coordinates = design coordinates - (15.88, 15.88)
+```
+
+**Do not put this in the printer queue.** What reaches the queue is a converted page, with
+no record of where the marks were printed; printing goes to a different printer entirely,
+so nothing guarantees the two paths agree on a coordinate system. The twenty-second wait
+and reporting a failed search both sit badly in a queue as well.
 
 ## Not verified yet
 
