@@ -348,6 +348,15 @@ To fix one by hand:
 sudo lpadmin -p CraftROBO -E -v ipp://localhost:8633/ipp/print/CraftROBO -m everywhere
 ```
 
+**The icon does not follow along, though.** macOS fetches `printer-icons`, converts them to an
+`.icns`, and writes the path into the PPD as `*APPrinterIconPath`. Upgrading to a version that
+added icons and re-running `lpadmin` did not add that line. **Deleting the queue and adding it
+again does bring the icon in.**
+
+`craftroboapp add` stops short of that. Deleting the queue also throws away any defaults set
+with `lpoptions`, which is not worth paying every time for an icon. A fresh install gets the
+icon from the start anyway.
+
 ### Decisions on the printer application side
 
 - It takes 8bit gray and thresholds at 128 itself. Allowing 1bit lets the client halftone the
