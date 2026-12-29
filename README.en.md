@@ -22,8 +22,8 @@ Installing puts it in the printer list, so there is nothing to configure
 
 ## What was measured on the machine (2026-12-27, CC200-20, firmware V5.00)
 
-A ballpoint pen was put in the pen holder, the machine drew on paper, and the result was
-scanned and measured.
+A **STABILO bal 98 (fine 0.3)** was put in the pen holder, the machine drew on paper, and the
+result was scanned and measured.
 
 | | designed | measured |
 |---|---|---|
@@ -50,6 +50,10 @@ in, done — no shims, no modification. The barrel is a slim hexagon, so the hol
 directly.
 
 ![A STABILO bal 98 in the Craft ROBO pen holder](docs/pen-holder.jpg)
+
+**Every pen measurement in this README was drawn with this pen** — the dimensions table above
+and the start-point gap in the overcut section (0.7–1.0mm) alike. With a different pen the gap
+figures will move, since they depend on how the ink flows.
 
 When using the machine as a printer, pick `pen` under Media Type in the Print dialog (see
 [Where blade force and speed are set](#where-blade-force-and-speed-are-set)). That stops the
