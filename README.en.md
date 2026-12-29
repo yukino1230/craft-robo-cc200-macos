@@ -488,25 +488,42 @@ Measured by drawing `M0,0 D1000,0` and `M0,0 D0,1000`.
 - The origin lands roughly **(5.5 mm, 27.5 mm)** from the page's top-left corner, but
   **it moves every time the paper is loaded**
 
-### Commands
+### The paper matters
 
-Two sources exist, and **they disagree on the number of arguments**.
+**Plain copier paper was not read; sticker (label) stock was.** Same marks, same machine,
+same software. When marks are not read, suspect the paper too.
 
-| Source | `TB123` (automatic search) |
-|---|---|
-| [dim13](https://dim13.org/) (CC100, firmware 2.30) | **2** arguments |
-| [inkscape-silhouette](https://github.com/fablabnbg/inkscape-silhouette) | **4** arguments (height, width, search top, search left) |
+### Commands (confirmed by capturing the official software's USB traffic)
 
-The inkscape-silhouette sequence is below. Units are **20 per mm**, and a successful search
-replies **`'    0'`**.
+Captured with USBPcap from Silhouette Studio on Windows. This is **every byte of one
+successful run**.
 
 ```
-TB50,0 -> TB99 -> TB52,<0=Original/SD, 2=Cameo> -> TB51,<length>
-       -> TB53,<line width> -> TB55,1 -> TB123,<height>,<width>,<top>,<left>
+FN0 ⏎ TB50,0 ⏎ TB99 ⏎
+TB52,2 ⏎ TB51,400 ⏎ TB53,10 ⏎ TB55,1 ⏎ TB123,<feed>,<carriage> ⏎ TB99 ⏎
+                                          <- searches for about 23 seconds
+            <- '    0⏎' means success ('    1⏎' means failure)
+\0,0 ⏎ Z<feed+1>,<carriage> ⏎ FX7 ⏎
+!5 ⏎ FC0 ⏎ FE0,0 ⏎ FF0,0,0 ⏎ FF0,0,0 ⏎ FX7 ⏎
+FC0 ⏎
+M3094,887 ⏎ E0,2084,-1218,0,0,-2084,1218,0 ⏎ M3412,1204 ⏎
+TB0 ⏎ L0 ⏎
+\0,0 ⏎ M0,0 ⏎ FN0 ⏎ TB50,0 ⏎
 ```
 
-Since Studio treats this machine as an original Silhouette, it should be the **`TB52,0`**
-generation.
+`⏎` is `\x03` (ETX). **No `\x1b\x04` (ESC EOT) prefix is sent.**
+
+What must not be got wrong:
+
+- **`TB123` takes two arguments: the feed distance first, the carriage distance second**
+- **`TB99` is sent twice** — before the parameters, and **again right after `TB123`**
+- **`TB52` is `2`.** Studio treats this machine as an original Silhouette, but the value is
+  not `0`
+- Once the search succeeds, **cut coordinates are simply sent in the frame the marks
+  define**. The work area passed to `Z` is roughly the distance between the marks
+- Turn the transform off with `TB0` when finished
+
+The four-argument `TB123` found in `inkscape-silhouette` is not what this machine is sent.
 
 Other commands:
 
@@ -518,38 +535,22 @@ TB23,...   manual search        TB123,...  automatic search
 TB71       read sensor offset   TB72,x,y   write it (+/-40, units of 0.05 mm)
 ```
 
-### No command sequence here has succeeded yet
-
-**Studio reads the marks; the sequences built here do not.** Over twenty combinations were
-tried.
-
-| Sent | Reply |
-|---|---|
-| 2 arguments + `TB52` 1 or 2 (before cleaning the sensor) | **`1`** — parsed, then failed |
-| 4 arguments | nothing |
-| anything containing `TB52,0` | nothing |
-
-Because `TB52,0` produces no reply at all, **this firmware generation may not accept
-`TB52,0`, dropping everything after it**. But after the sensor was cleaned, `TB52` with 1
-or 2 also stopped replying, and **that change in behaviour is still unexplained**.
-
-**To settle it, capture Silhouette Studio's USB traffic once on Windows with USBPcap.**
-It cannot be done on macOS: USB capture there depends on a kext and **is unavailable on
-Apple Silicon** (no XHC20 interface in `tcpdump -D`).
-
 ### Notes for anyone verifying this
 
-- **"No error reply" does not mean success.** A search answers tens of seconds later, and
-  **one call late**. `FQ5` is not reliable either (0 before any search; after a failure,
-  sometimes 1 and sometimes 0)
-- **Do not poll with `ESC ENQ`.** Each poll performs a read, so it **eats the search's own
-  reply**
+- **Polling with `ESC ENQ` is fine.** Studio polls once a second throughout the search.
+  **Status replies are 2 bytes (`0⏎`, `1⏎`); the search result is 6 bytes (`    0⏎`,
+  `    1⏎`)** — tell them apart by length
+- A search takes **over twenty seconds**. Do not send anything else before its reply
 - Judge it on paper. The most reliable test is to **draw the same figure before and after
   `TB0` on one sheet**: if the transform engaged, the origin moves between them
-- Printing a sheet at a **deliberately wrong scale** also works: with the transform active,
-  the drawn size follows the measured distance between marks
 - A failed search **feeds the paper out**. Running attempts back to back will leave you
   testing with no paper in the machine
+
+### Not implemented in `craftrobo`
+
+The command sequence is settled, but **none of this is implemented**. Adding it means
+deciding how registration-marked input is accepted — in particular how the cut geometry is
+guaranteed to share the printed design's coordinate system.
 
 ## Not verified yet
 
