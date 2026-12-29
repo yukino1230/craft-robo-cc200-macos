@@ -5,6 +5,11 @@
 Tools for drawing and cutting on the Graphtec **Craft ROBO CC200-20** cutting machine from
 macOS. They convert SVG to GP-GL, the machine's own plotter language, and send it.
 
+![caciocavallo cut from vinyl and transferred onto an aluminium plate](docs/transferred.jpg)
+
+`caciocavallo` in Arial Black, cut at 170mm wide, weeded and transferred onto an aluminium
+plate.
+
 There are two ways to use this.
 
 **From the command line there is nothing to install.** It runs on Python 3, which ships with
@@ -185,6 +190,21 @@ letter spacing is the font's plain advance widths.
 `caciocavallo` cut in Arial Black at 170mm wide, weeded and transferred with application tape,
 measured **170.3 × 18.5mm** (designed 170.0 × 18.0mm). The counters of `a` and `o` and the dot
 of the `i` all survive.
+
+### Transferring onto the surface
+
+Getting it from the application tape onto the surface you actually want it on is where this
+went wrong. **Stick it down and peel, and the vinyl stays on the application tape instead.**
+The tape's adhesive is stronger than the vinyl's.
+
+This is what worked for an aluminium plate:
+
+1. **Before applying it, press the application tape onto cloth a few times** to take some of
+   the tack off
+2. Once it is down on the surface, **burnish it firmly**
+3. **Warm it**, then peel the application tape away
+
+The photo at the top was applied this way, onto a brushed aluminium plate.
 
 ## Using it as a printer
 
