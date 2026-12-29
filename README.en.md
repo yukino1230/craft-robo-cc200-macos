@@ -427,6 +427,130 @@ You can also ask with `ESC ENQ` (`\x1b\x05`): `0` = ready, `1` = busy. The carri
 move, so it works as a connectivity check with no material loaded. **`craftrobo` does not use
 it**, though.
 
+## Reading registration marks
+
+The machine has an **optical sensor** and can cut contours around a printed design by
+reading registration marks. `craftrobo` **does not implement this**. What follows is what
+was found, and how far the machine was taken (2026-12-29).
+
+The firmware has the feature:
+
+```
+TB71 -> '    0,    0'   sensor-to-knife correction (factory value)
+TB98 -> '     1'
+```
+
+### Try Silhouette Studio first
+
+**[Silhouette Studio](https://www.silhouetteamerica.com/software) (free, macOS build
+available) recognises the CC200-20 and reads registration marks successfully.** It treats
+the machine as "Silhouette (original), firmware 5.00" — matching the `V5.00` that `FG`
+returns.
+
+**If you just want the feature, this is the shortest path today.** Silhouette Connect, the
+paid Illustrator plugin, lists Silhouette-branded machines only; the Craft ROBO is not
+among them.
+
+### A dirty sensor reads nothing at all
+
+**This cost more time than anything else.**
+
+On the borrowed unit, **Silhouette Studio could not read its own marks** — it went to the
+top-left mark and gave up there. Many software settings were tried first. **Cleaning the
+carriage fixed it on the first attempt.**
+
+The sensor sits about 15 mm from the knife. **When marks are not read, suspect this first.**
+The machine is twenty years old.
+
+### Mark dimensions (measured from Studio's own printout)
+
+| | |
+|---|---|
+| Shape | **Three L marks** (top left, top right, bottom left). No dot, no filled square |
+| Arm length | **20 mm** (measured 20.1–20.4) |
+| Line width | **0.5 mm** |
+| Margin from the paper edge | **15.88 mm on all four sides** (0.625 inch) |
+| Distance between marks (A4) | **178.24 mm** across the carriage / **265.24 mm** along the feed |
+
+**The clear zone is larger than expected.** Studio hatches a **band across the full width
+of the top of the page**, plus a square around the bottom-left mark, as areas where nothing
+may be placed.
+
+The CC200 manual states that **"if registration marks are used, the allowable width is
+190 mm"**.
+
+### The machine's coordinate frame (measured)
+
+Measured by drawing `M0,0 D1000,0` and `M0,0 D0,1000`.
+
+- **The origin is at the far-side left of the paper.** **+carriage = page right, +feed =
+  page away from you** — the same handedness as SVG
+- The origin lands roughly **(5.5 mm, 27.5 mm)** from the page's top-left corner, but
+  **it moves every time the paper is loaded**
+
+### Commands
+
+Two sources exist, and **they disagree on the number of arguments**.
+
+| Source | `TB123` (automatic search) |
+|---|---|
+| [dim13](https://dim13.org/) (CC100, firmware 2.30) | **2** arguments |
+| [inkscape-silhouette](https://github.com/fablabnbg/inkscape-silhouette) | **4** arguments (height, width, search top, search left) |
+
+The inkscape-silhouette sequence is below. Units are **20 per mm**, and a successful search
+replies **`'    0'`**.
+
+```
+TB50,0 -> TB99 -> TB52,<0=Original/SD, 2=Cameo> -> TB51,<length>
+       -> TB53,<line width> -> TB55,1 -> TB123,<height>,<width>,<top>,<left>
+```
+
+Since Studio treats this machine as an original Silhouette, it should be the **`TB52,0`**
+generation.
+
+Other commands:
+
+```
+TB0        transform off        TB99       transform on
+TB51,<n>   mark length          TB52,<n>   mark type
+TB53,<n>   mark line width      TB55,<n>   scale
+TB23,...   manual search        TB123,...  automatic search
+TB71       read sensor offset   TB72,x,y   write it (+/-40, units of 0.05 mm)
+```
+
+### No command sequence here has succeeded yet
+
+**Studio reads the marks; the sequences built here do not.** Over twenty combinations were
+tried.
+
+| Sent | Reply |
+|---|---|
+| 2 arguments + `TB52` 1 or 2 (before cleaning the sensor) | **`1`** — parsed, then failed |
+| 4 arguments | nothing |
+| anything containing `TB52,0` | nothing |
+
+Because `TB52,0` produces no reply at all, **this firmware generation may not accept
+`TB52,0`, dropping everything after it**. But after the sensor was cleaned, `TB52` with 1
+or 2 also stopped replying, and **that change in behaviour is still unexplained**.
+
+**To settle it, capture Silhouette Studio's USB traffic once on Windows with USBPcap.**
+It cannot be done on macOS: USB capture there depends on a kext and **is unavailable on
+Apple Silicon** (no XHC20 interface in `tcpdump -D`).
+
+### Notes for anyone verifying this
+
+- **"No error reply" does not mean success.** A search answers tens of seconds later, and
+  **one call late**. `FQ5` is not reliable either (0 before any search; after a failure,
+  sometimes 1 and sometimes 0)
+- **Do not poll with `ESC ENQ`.** Each poll performs a read, so it **eats the search's own
+  reply**
+- Judge it on paper. The most reliable test is to **draw the same figure before and after
+  `TB0` on one sheet**: if the transform engaged, the origin moves between them
+- Printing a sheet at a **deliberately wrong scale** also works: with the transform active,
+  the drawn size follows the measured distance between marks
+- A failed search **feeds the paper out**. Running attempts back to back will leave you
+  testing with no paper in the machine
+
 ## Not verified yet
 
 - **Blade force for any other material.** Only these were measured. Expect to measure again per
