@@ -31,6 +31,9 @@ UNIT = 20.0                      # 単位/mm
 NS = "{http://www.w3.org/2000/svg}"
 FLAT = 0.2                       # 曲線を折る間隔(mm)
 OVERCUT = 1.0                    # 閉じた形を一周したあと、余分に切る長さ(mm)
+# ペンは下りきってからインクが出始めるまでの分があるので長め。実測の隙間は最大1.0mmで、
+# 刃と同じ1.0mmだと余裕がゼロ。重ね書きなので長くしても見た目には増えない
+PEN_OVERCUT = 2.0                # ペンのときの長さ(mm)
 
 
 # ---- 2値ラスタを輪郭にする ----
@@ -409,11 +412,14 @@ def svg_to_paths(src):
     return out
 
 
-def overcut(pts):
-    """切り始めは刃が前の向きのまま下りるので、その分が切り残る。
-    閉じた形は一周したあと1辺目を少しなぞって、切り残しを消す。"""
+def overcut(pts, length=OVERCUT):
+    """始点はツールが下りきる前に走り出すぶん、描き残し・切り残しになる。
+    閉じた形は一周したあと1辺目を少しなぞって、それを消す。
+
+    刃のときは向きも狂う(前の向きのまま下りる)。ペンは向きは関係ないが、
+    インクが乗らない形で同じ隙間が出る。実測0.7〜1.0mm(速度6=60mm/s)。"""
     if len(pts) < 3 or math.dist(pts[0], pts[-1]) > 0.01: return pts
-    extra, rest = [], OVERCUT          # 曲線は FLAT 刻みに折れているので、何点かまたぐ
+    extra, rest = [], length           # 曲線は FLAT 刻みに折れているので、何点かまたぐ
     for a, b in zip(pts, pts[1:]):
         d = math.dist(a, b)
         if d < 1e-9: continue
@@ -448,7 +454,7 @@ def to_gpgl(paths, pen=False, force=22, speed=6, offset=18):
     cmds.append(f"FC{0 if pen else offset}")   # 刃先が軸より後ろにある分の補正。単位 0.025mm
     for pts in paths:
         if len(pts) < 2: continue
-        if not pen: pts = overcut(pts)
+        pts = overcut(pts, PEN_OVERCUT if pen else OVERCUT)
         u = lambda p: f"{round(p[1]*UNIT)},{round(p[0]*UNIT)}"
         cmds.append("M" + u(pts[0]))
         cmds += ["D" + u(q) for p in split(pts) for q in (p,)]
@@ -524,8 +530,8 @@ def selftest():
     assert "D100,100\x03D100,104" in g, g        # 始点に戻ってから、なぞりに入る
     # 直線も FLAT 刻みに割る。10mm角4辺 + なぞり1mm = 41mm 分
     assert g.count("D") == round(41 / FLAT), g.count("D")
-    # ペンにはなぞらせない(4辺ぶんだけ)
-    assert to_gpgl(paths, pen=True).decode("latin-1").count("D") == round(40 / FLAT)
+    # ペンもなぞる。下りきる前に走り出すぶんの隙間を埋める(実測0.7〜1.0mm)
+    assert to_gpgl(paths, pen=True).decode("latin-1").count("D") == round(42 / FLAT)
     assert "FX" not in to_gpgl(paths, pen=True).decode("latin-1")
     # 曲線は FLAT 刻みなので、1辺だけでは OVERCUT に足りない。何点かまたげているか
     circ = svg_to_paths(io.StringIO(svg.replace('<rect x="5" y="5" width="10" height="10"/>',

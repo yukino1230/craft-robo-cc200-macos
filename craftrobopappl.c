@@ -112,7 +112,8 @@ static const struct { const char *type; int force; } MATERIAL[] =
 {
   { "self-adhesive-film",  22 },   /* カッティングシート 0.08mm。実測で確認した値 */
   { "labels",              10 },   /* ラベル紙。0.2mm キャップでの実測。12 で台紙まで切れた */
-  { "cardstock",           26 }
+  { "cardstock",           26 },
+  { "pen",                  0 }    /* 刃ではなくペン。刃圧も刃先補正も送らない */
 };
 
 
@@ -135,7 +136,7 @@ cr_rendpage(pappl_job_t *job, pappl_pr_options_t *options, pappl_device_t *devic
   ctx_t *ctx = (ctx_t *)papplJobGetData(job);
   char       path[256], cmd[1024], line[512];
   int        fd, status, force, speed, offset;
-  const char *val;
+  const char *val, *pen;
   FILE      *fp;
   bool       ok = false;
 
@@ -154,6 +155,9 @@ cr_rendpage(pappl_job_t *job, pappl_pr_options_t *options, pappl_device_t *devic
   fclose(fp);
 
   force  = material_force(options->media.type);
+  /* ペンは刃圧を送らない。craftrobo 側も --pen のときは FX を出さないので、
+     設定画面の刃圧が残っていても二重には効かない */
+  pen    = !strcmp(options->media.type, "pen") ? " --pen" : "";
   speed  = 6;
   offset = 18;
   if ((val = cupsGetOption("blade-force", options->num_vendor, options->vendor)) != NULL &&
@@ -166,8 +170,8 @@ cr_rendpage(pappl_job_t *job, pappl_pr_options_t *options, pappl_device_t *devic
 
   papplLogJob(job, PAPPL_LOGLEVEL_INFO, "材料 %s: 刃圧 %d, 速度 %d, オフセット %d",
               options->media.type, force, speed, offset);
-  snprintf(cmd, sizeof(cmd), "'%s' --dpi %u --force %d --speed %d --offset %d '%s' 2>&1",
-           helper(), ctx->dpi, force, speed, offset, path);
+  snprintf(cmd, sizeof(cmd), "'%s' --dpi %u --force %d --speed %d --offset %d%s '%s' 2>&1",
+           helper(), ctx->dpi, force, speed, offset, pen, path);
   if ((fp = popen(cmd, "r")) == NULL)
   {
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "craftrobo を起動できません: %s", helper());
@@ -226,6 +230,7 @@ static const char STRINGS_JA[] =
   "\"self-adhesive-film\" = \"カッティングシート\";\n"
   "\"labels\" = \"ラベル紙\";\n"
   "\"cardstock\" = \"厚手のシート\";\n"
+  "\"pen\" = \"ペンで描く\";\n"
   "\"blade-force\" = \"刃圧(0=材料まかせ)\";\n"
   "\"cut-speed\" = \"速度\";\n"
   "\"blade-offset\" = \"刃先オフセット\";\n"
@@ -237,7 +242,8 @@ static const char STRINGS_JA[] =
   "\"media-type\" = \"材料\";\n"
   "\"media-type.self-adhesive-film\" = \"カッティングシート\";\n"
   "\"media-type.labels\" = \"ラベル紙\";\n"
-  "\"media-type.cardstock\" = \"厚手のシート\";\n";
+  "\"media-type.cardstock\" = \"厚手のシート\";\n"
+  "\"media-type.pen\" = \"ペンで描く\";\n";
 
 
 static bool
