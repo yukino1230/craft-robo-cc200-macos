@@ -244,6 +244,7 @@ as it is (the ticket is stapled to the pkg, so Gatekeeper passes it offline too)
 | conversion and sending | `/usr/local/bin/craftrobo` |
 | managing the daemon | `/usr/local/bin/craftroboapp` |
 | text-to-outline tool | `/usr/local/bin/ttf2svg` |
+| printer icons | `/usr/local/share/craftrobo/icons/` |
 
 Signing and notarization are best-effort: with no certificate you get an unsigned pkg.
 

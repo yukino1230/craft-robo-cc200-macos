@@ -231,6 +231,7 @@ device-uri は `file:///dev/null` で構いません。
 | 変換と送信 | `/usr/local/bin/craftrobo` |
 | 常駐の管理 | `/usr/local/bin/craftroboapp` |
 | 文字を切る道具 | `/usr/local/bin/ttf2svg` |
+| プリンタのアイコン | `/usr/local/share/craftrobo/icons/` |
 
 署名と公証は「できるならする」作りです。証明書が無ければ未署名の pkg ができます。
 

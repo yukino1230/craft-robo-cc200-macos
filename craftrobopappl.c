@@ -36,6 +36,28 @@ helper(void)
 }
 
 
+/* プリンタのアイコン(48/128/512 の PNG)。PAPPL が printer-icons として配り、
+   Mac と iPhone のプリンタ一覧に出る。無ければ PAPPL の既定の絵になるだけ。
+   リポジトリから動かすときは CRAFTROBO_ICONS に icons/ を指す */
+static void
+find_icons(pappl_pr_driver_data_t *d)
+{
+  static const int sizes[3] = { 48, 128, 512 };
+  const char      *env = getenv("CRAFTROBO_ICONS");
+  char             dir[512];
+  int              i;
+
+  papplCopyString(dir, env && *env ? env : "/usr/local/share/craftrobo/icons", sizeof(dir));
+  for (i = 0; i < 3; i ++)
+  {
+    char path[640];
+    snprintf(path, sizeof(path), "%s/icon-%d.png", dir, sizes[i]);
+    if (!access(path, R_OK))
+      papplCopyString(d->icons[i].filename, path, sizeof(d->icons[i].filename));
+  }
+}
+
+
 static bool
 cr_rstartjob(pappl_job_t *job, pappl_pr_options_t *options, pappl_device_t *device)
 {
@@ -295,6 +317,8 @@ cr_driver(pappl_system_t *system, const char *driver_name, const char *device_ur
   d->media_ready[0].size_width  = CUT_WIDTH;
   d->media_ready[0].size_length = 29700;
   d->media_default = d->media_ready[0];
+
+  find_icons(d);
 
   d->rstartjob_cb  = cr_rstartjob;
   d->rstartpage_cb = cr_rstartpage;

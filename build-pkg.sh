@@ -50,6 +50,10 @@ install -m 755 "$HERE/craftrobo"    "$ROOT/usr/local/bin/craftrobo"
 install -m 755 "$HERE/craftroboapp" "$ROOT/usr/local/bin/craftroboapp"
 install -m 755 "$HERE/ttf2svg.py"   "$ROOT/usr/local/bin/ttf2svg"
 
+echo "==> アイコンを配置"
+mkdir -p "$ROOT/usr/local/share/craftrobo/icons"
+install -m 644 "$HERE"/icons/icon-*.png "$ROOT/usr/local/share/craftrobo/icons/"
+
 echo "==> 拡張属性を除去"
 xattr -cr "$ROOT" 2>/dev/null || true
 find "$ROOT" -name '._*' -delete
