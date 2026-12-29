@@ -111,6 +111,11 @@ before it is fully down**, so the start point gets a gap with no ink. Drawing on
 gave one such gap per contour, **0.7–1.0mm** long (speed 6 = 60mm/s; lowering the tool is a
 solenoid kick of 5ms at full drive, then 60ms reduced). So the pen retraces too.
 
+![An o drawn without overcut and with a 2mm overcut; the left one is broken at the top of each ring](docs/overcut-pen.jpg)
+
+Left is without overcut, right is with the pen retracing 2mm. Same `o` both times: **one gap in
+the outer ring and one in the inner ring**, each at that contour's start-and-end junction.
+
 **The pen uses 2mm** (`PEN_OVERCUT`). A blade cuts the moment it is down, but a ballpoint then
 needs the ball to roll before ink starts coming out, which eats more distance. 1mm also closed
 the gap, but that is exactly as long as the measured gap, leaving no margin. It is drawn over
