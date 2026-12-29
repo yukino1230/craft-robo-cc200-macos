@@ -564,6 +564,11 @@ marks printed on it.
 **Agreement within 0.3 mm.** The transformed origin coincides with the reference mark's
 corner.
 
+**Taking the sheet out, reloading it and running the same job again drew in the same
+place.** The two passes did not show up as separate lines; they fell inside the pen's own
+0.15 mm stroke, the largest difference across the four edges being 0.40 mm. **Loading
+error is absorbed** — which is the whole point of using marks.
+
 That said, **none of this is implemented in `craftrobo`**. Adding it means deciding how
 registration-marked input is accepted — in particular how the cut geometry is guaranteed
 to share the printed design's coordinate system. A search takes over twenty seconds, which
