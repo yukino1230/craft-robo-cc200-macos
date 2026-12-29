@@ -546,11 +546,28 @@ TB71       read sensor offset   TB72,x,y   write it (+/-40, units of 0.05 mm)
 - A failed search **feeds the paper out**. Running attempts back to back will leave you
   testing with no paper in the machine
 
-### Not implemented in `craftrobo`
+### The sequence has been reproduced on the machine
 
-The command sequence is settled, but **none of this is implemented**. Adding it means
-deciding how registration-marked input is accepted — in particular how the cut geometry is
-guaranteed to share the printed design's coordinate system.
+The sequence above was sent from macOS as-is, and **both the successful search (`    0`)
+and drawing in the marks' frame were confirmed**. The search replied after 18 seconds.
+
+It was checked by drawing a rectangle, in mark-relative coordinates, onto a sheet with
+marks printed on it.
+
+| | Commanded | Predicted on the page | Measured |
+|---|---|---|---|
+| Left | carriage 44.35 mm | 60.23 mm | **59.91 mm** |
+| Right | 148.55 mm | 164.43 mm | **164.31 mm** |
+| Top | feed 93.80 mm | 109.68 mm | **109.82 mm** |
+| Bottom | 154.70 mm | 170.58 mm | **170.65 mm** |
+
+**Agreement within 0.3 mm.** The transformed origin coincides with the reference mark's
+corner.
+
+That said, **none of this is implemented in `craftrobo`**. Adding it means deciding how
+registration-marked input is accepted — in particular how the cut geometry is guaranteed
+to share the printed design's coordinate system. A search takes over twenty seconds, which
+**does not fit the current design of exiting as soon as the data has been sent**, either.
 
 ## Not verified yet
 
